@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assay · 隔离代码执行与判定平台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111827'/%3E%3Cpath d='M18 44 L32 16 L46 44 M23 36 H41' stroke='%2338bdf8' stroke-width='5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#f4f6fb; --panel:#ffffff; --panel-2:#f8fafc; --line:#e2e8f0; --line-2:#eef2f7;
+  --ink:#0f172a; --ink-2:#334155; --muted:#64748b; --accent:#0284c7; --accent-2:#e0f2fe;
+  --ok:#15803d; --ok-bg:#dcfce7; --bad:#b91c1c; --bad-bg:#fee2e2; --warn:#b45309; --warn-bg:#fef3c7;
+  --violet:#6d28d9; --violet-bg:#ede9fe; --gray:#475569; --gray-bg:#e2e8f0; --run:#0369a1; --run-bg:#e0f2fe;
+  --mono:"Cascadia Code","JetBrains Mono","SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  --sans:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.55}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+button,input,select,textarea{font-family:inherit;font-size:inherit}
+.topbar{display:flex;align-items:center;gap:18px;padding:14px 28px;background:#0b1220;color:#e2e8f0;border-bottom:1px solid #1e293b}
+.brand{display:flex;align-items:center;gap:12px}
+.brand-mark{width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#0ea5e9,#6366f1);display:grid;place-items:center;font-weight:800;color:#fff;letter-spacing:-1px}
+.brand h1{margin:0;font-size:17px;letter-spacing:.12em;font-weight:700}
+.brand small{display:block;color:#94a3b8;font-size:11.5px;letter-spacing:.02em;font-weight:400}
+.topbar .spacer{flex:1}
+.token-box{display:flex;align-items:center;gap:8px;background:#111c31;border:1px solid #22314d;border-radius:10px;padding:5px 6px 5px 12px}
+.token-box label{font-size:12px;color:#94a3b8}
+.token-box input{width:270px;background:transparent;border:0;outline:0;color:#e2e8f0;font-family:var(--mono);font-size:12px;padding:4px 0}
+.token-box button{background:#0ea5e9;color:#04121f;border:0;border-radius:7px;padding:6px 12px;font-weight:700;cursor:pointer}
+.token-box button:hover{background:#38bdf8}
+.conn-dot{width:9px;height:9px;border-radius:50%;background:#475569;box-shadow:0 0 0 3px rgba(71,85,105,.25)}
+.conn-dot.on{background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,.22)}
+.conn-dot.err{background:#ef4444;box-shadow:0 0 0 3px rgba(239,68,68,.22)}
+.tabs{display:flex;gap:4px;padding:0 28px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+.tabs a{padding:12px 16px;color:var(--muted);font-weight:600;font-size:13.5px;border-bottom:2px solid transparent}
+.tabs a:hover{color:var(--ink);text-decoration:none}
+.tabs a.active{color:var(--accent);border-bottom-color:var(--accent)}
+main{max-width:1200px;margin:0 auto;padding:24px 28px 60px}
+.grid{display:grid;gap:16px}
+.cols-4{grid-template-columns:repeat(4,1fr)}
+.cols-3{grid-template-columns:repeat(3,1fr)}
+.cols-2{grid-template-columns:repeat(2,1fr)}
+@media (max-width:960px){.cols-4,.cols-3,.cols-2{grid-template-columns:1fr 1fr}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.panel h2{margin:0 0 12px;font-size:15px;font-weight:700;letter-spacing:.01em}
+.panel h3{margin:0 0 8px;font-size:13px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.stat .label{font-size:12px;color:var(--muted);font-weight:600;letter-spacing:.04em}
+.stat .value{font-size:28px;font-weight:800;letter-spacing:-.02em;margin-top:4px}
+.stat .hint{font-size:12px;color:var(--muted);margin-top:2px}
+.section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.section-head h2{margin:0;font-size:18px}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--accent);color:#fff;border:0;border-radius:9px;padding:8px 14px;font-weight:600;cursor:pointer}
+.btn:hover{background:#0369a1}
+.btn.ghost{background:var(--panel);color:var(--ink-2);border:1px solid var(--line)}
+.btn.ghost:hover{background:var(--panel-2)}
+.btn.danger{background:#dc2626}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.badge{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:700;font-family:var(--mono);white-space:nowrap}
+.badge.succeeded{color:var(--ok);background:var(--ok-bg)}
+.badge.failed,.badge.internal_error{color:var(--bad);background:var(--bad-bg)}
+.badge.timeout,.badge.memory_exceeded,.badge.output_exceeded,.badge.artifact_limit_exceeded{color:var(--warn);background:var(--warn-bg)}
+.badge.policy_violation{color:var(--violet);background:var(--violet-bg)}
+.badge.canceled{color:var(--gray);background:var(--gray-bg)}
+.badge.queued,.badge.running{color:var(--run);background:var(--run-bg)}
+table{width:100%;border-collapse:collapse}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);font-weight:700}
+td{padding:9px 10px;border-bottom:1px solid var(--line-2);vertical-align:middle}
+tr.rowlink{cursor:pointer}
+tr.rowlink:hover td{background:var(--panel-2)}
+.mono{font-family:var(--mono);font-size:12.5px}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+pre{margin:0;background:#0b1220;color:#e2e8f0;border-radius:10px;padding:13px 15px;overflow:auto;font-family:var(--mono);font-size:12.5px;line-height:1.55;max-height:340px;white-space:pre-wrap;word-break:break-word}
+pre.code{background:#0f172a}
+pre.err{background:#1f1216;color:#fecaca}
+.kv{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;font-size:13px}
+.kv dt{color:var(--muted)}
+.kv dd{margin:0}
+.form-row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.field{display:flex;flex-direction:column;gap:5px}
+.field label{font-size:12px;font-weight:600;color:var(--ink-2)}
+.field input,.field select,.field textarea{border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:#fff;color:var(--ink);outline:none}
+.field input:focus,.field select:focus,.field textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-2)}
+.field textarea{font-family:var(--mono);font-size:12.5px;resize:vertical}
+.bar-list{display:flex;flex-direction:column;gap:8px}
+.bar-row{display:grid;grid-template-columns:150px 1fr 56px;gap:10px;align-items:center;font-size:12.5px}
+.bar-track{height:9px;background:#eef2f7;border-radius:999px;overflow:hidden}
+.bar-fill{height:100%;border-radius:999px;background:var(--accent)}
+.bar-fill.succeeded{background:#22c55e}.bar-fill.failed{background:#ef4444}.bar-fill.policy_violation{background:#8b5cf6}
+.bar-fill.timeout,.bar-fill.output_exceeded,.bar-fill.memory_exceeded,.bar-fill.artifact_limit_exceeded{background:#f59e0b}
+.bar-fill.canceled,.bar-fill.internal_error{background:#94a3b8}
+.pill{display:inline-block;padding:2px 8px;border-radius:7px;background:var(--panel-2);border:1px solid var(--line);font-family:var(--mono);font-size:11.5px;color:var(--ink-2)}
+.artifact{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;margin-top:8px;background:var(--panel-2)}
+.timeline{display:flex;gap:0;margin:6px 0 16px}
+.timeline .step{flex:1;padding:8px 10px;border-top:3px solid var(--line);font-size:12px;color:var(--muted)}
+.timeline .step.done{border-top-color:var(--accent);color:var(--ink)}
+.toast{position:fixed;right:22px;bottom:22px;background:#0f172a;color:#e2e8f0;padding:11px 16px;border-radius:10px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.25);opacity:0;transform:translateY(8px);transition:.2s;pointer-events:none;max-width:420px}
+.toast.show{opacity:1;transform:translateY(0)}
+.empty{padding:28px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:12px;background:var(--panel-2)}
+.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.toolbar select{border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff}
+.split{display:grid;grid-template-columns:1.25fr .75fr;gap:16px}
+@media (max-width:980px){.split{grid-template-columns:1fr}}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:2px 8px;border-radius:999px;background:var(--accent-2);color:#075985;font-size:11.5px;font-weight:600;font-family:var(--mono)}
+.rule{background:var(--violet-bg);color:var(--violet)}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark">A</div>
+    <div>
+      <h1>ASSAY</h1>
+      <small>隔离代码执行与判定平台 · Sandboxed Execution &amp; Verdict</small>
+    </div>
+  </div>
+  <div class="spacer"></div>
+  <div class="token-box">
+    <label for="token">API Key</label>
+    <input id="token" type="password" placeholder="ak_xxxxxxxx.********************************" autocomplete="off" spellcheck="false">
+    <button id="connectBtn">连接</button>
+  </div>
+  <span id="connDot" class="conn-dot" title="连接状态"></span>
+</header>
+<nav class="tabs" id="tabs">
+  <a href="#/overview" data-tab="overview">总览</a>
+  <a href="#/jobs" data-tab="jobs">作业</a>
+  <a href="#/submit" data-tab="submit">提交执行</a>
+  <a href="#/profiles" data-tab="profiles">Profile 策略</a>
+  <a href="#/audit" data-tab="audit">审计链</a>
+</nav>
+<main id="app"><div class="empty">加载中…</div></main>
+<div id="toast" class="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const state = { token: "", profiles: [], pollTimer: null, currentJobId: null };
+
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const $$ = (sel, root) => Array.from((root || document).querySelectorAll(sel));
+  const app = $("#app");
+  const tokenInput = $("#token");
+  const connDot = $("#connDot");
+
+  function esc(v){
+    return String(v === null || v === undefined ? "" : v)
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+      .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  }
+  function toast(msg, ms){
+    const el = $("#toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove("show"), ms || 3200);
+  }
+  function fmtTime(ts){
+    if(!ts) return "—";
+    const d = new Date(ts * 1000);
+    const p = n => String(n).padStart(2,"0");
+    return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+  function fmtMs(v){ return (v === null || v === undefined) ? "—" : (Number(v).toFixed(1) + " ms"); }
+  function fmtBytes(n){
+    if(n === null || n === undefined) return "—";
+    if(n < 1024) return n + " B";
+    if(n < 1024*1024) return (n/1024).toFixed(1) + " KiB";
+    return (n/1024/1024).toFixed(2) + " MiB";
+  }
+  function statusBadge(s){ return `<span class="badge ${esc(s)}">${esc(s)}</span>`; }
+  function shortId(id){ return id ? String(id).slice(0, 12) : "—"; }
+
+  function setConn(kind){
+    connDot.classList.remove("on","err");
+    if(kind) connDot.classList.add(kind);
+  }
+
+  async function api(path, opts){
+    opts = opts || {};
+    const headers = Object.assign({}, opts.headers || {});
+    if(state.token) headers["Authorization"] = "Bearer " + state.token;
+    if(opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const resp = await fetch(path, { method: opts.method || "GET", headers: headers, body: opts.body });
+    const text = await resp.text();
+    let data = null;
+    try { data = text ? JSON.parse(text) : null; } catch(e) { data = { raw: text }; }
+    if(!resp.ok){
+      const err = (data && data.error) ? data.error : { code: "http_" + resp.status, message: (data && data.detail) || resp.statusText };
+      const ex = new Error(err.message || "请求失败");
+      ex.status = resp.status; ex.code = err.code; ex.payload = err;
+      throw ex;
+    }
+    return data;
+  }
+
+  function setToken(t){
+    state.token = (t || "").trim();
+    tokenInput.value = state.token;
+    if(state.token){
+      sessionStorage.setItem("assay_token", state.token);
+      setConn("on");
+    } else {
+      sessionStorage.removeItem("assay_token");
+      setConn("");
+    }
+  }
+
+  // ------------------------------------------------------------------ 路由
+  function parseHash(){
+    const raw = (location.hash || "#/overview").replace(/^#\/?/, "");
+    const parts = raw.split("/").filter(Boolean);
+    if(!parts.length) return { view: "overview" };
+    if(parts[0] === "job" && parts[1]) return { view: "job", id: decodeURIComponent(parts[1]) };
+    return { view: parts[0], arg: parts[1] ? decodeURIComponent(parts[1]) : null };
+  }
+  function highlightTab(view){
+    const map = { overview:"overview", jobs:"jobs", job:"jobs", submit:"submit", profiles:"profiles", audit:"audit" };
+    const tab = map[view] || "overview";
+    $$("#tabs a").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
+  }
+  async function route(){
+    if(state.pollTimer){ clearInterval(state.pollTimer); state.pollTimer = null; }
+    state.currentJobId = null;
+    const r = parseHash();
+    highlightTab(r.view);
+    if(!state.token){
+      app.innerHTML = `<div class="empty">请在上方输入 API Key 并点击「连接」。<br><span class="small">可用 <span class="pill">assay seed</span> 生成演示 Key，或使用环境变量 <span class="pill">ASSAY_ADMIN_KEY</span> 指定的管理员 Key。</span></div>`;
+      return;
+    }
+    try {
+      if(r.view === "overview") await renderOverview();
+      else if(r.view === "jobs") await renderJobs();
+      else if(r.view === "job") await renderJobDetail(r.id);
+      else if(r.view === "submit") await renderSubmit();
+      else if(r.view === "profiles") await renderProfiles();
+      else if(r.view === "audit") await renderAudit();
+      else { location.hash = "#/overview"; }
+    } catch(err){
+      if(err.status === 401){ setConn("err"); app.innerHTML = `<div class="empty">鉴权失败：${esc(err.message)}</div>`; return; }
+      app.innerHTML = `<div class="panel"><h2>加载失败</h2><p class="muted">${esc(err.message)}</p><pre class="err">${esc(JSON.stringify(err.payload || {}, null, 2))}</pre></div>`;
+    }
+  }
+
+  // ------------------------------------------------------------------ 总览
+  async function renderOverview(){
+    const data = await api("/api/overview");
+    const j = data.jobs;
+    const statuses = Object.entries(j.by_status).sort((a,b) => b[1]-a[1]);
+    const maxCount = Math.max(1, ...statuses.map(s => s[1]));
+    const bars = statuses.map(([st, cnt]) => `
+      <div class="bar-row">
+        <div>${statusBadge(st)}</div>
+        <div class="bar-track"><div class="bar-fill ${esc(st)}" style="width:${Math.round(cnt/maxCount*100)}%"></div></div>
+        <div class="mono" style="text-align:right">${cnt}</div>
+      </div>`).join("") || `<div class="muted small">暂无作业</div>`;
+    const rows = data.recent_jobs.map(r => `
+      <tr class="rowlink" onclick="location.hash='#/job/${encodeURIComponent(r.id)}'">
+        <td class="mono">${esc(shortId(r.id))}</td>
+        <td>${statusBadge(r.status)}</td>
+        <td class="mono small">${esc(r.profile)}@${r.profile_version}</td>
+        <td class="mono small">${fmtMs(r.duration_ms)}</td>
+        <td class="small muted">${fmtTime(r.created_at)}</td>
+      </tr>`).join("");
+    app.innerHTML = `
+      <div class="section-head"><h2>运行总览</h2><span class="small muted">生成时间 ${fmtTime(data.generated_at)} · 后台 Worker ${data.workers.configured}</span></div>
+      <div class="grid cols-4" style="margin-bottom:16px">
+        <div class="panel stat"><div class="label">作业总数</div><div class="value">${j.total}</div><div class="hint">成功 ${j.by_status.succeeded || 0} 个 · 成功率 ${(j.success_rate*100).toFixed(1)}%</div></div>
+        <div class="panel stat"><div class="label">队列 / 运行中</div><div class="value">${data.queue.depth} / ${j.running}</div><div class="hint">队列上限 ${data.queue.max_depth} · 最老排队 ${data.jobs.oldest_queued_age_s}s</div></div>
+        <div class="panel stat"><div class="label">产物存储</div><div class="value">${data.artifacts.count}</div><div class="hint">内容寻址去重 · ${fmtBytes(data.artifacts.bytes)}</div></div>
+        <div class="panel stat"><div class="label">Profile / 版本</div><div class="value">${data.profiles.count} / ${data.profiles.versions}</div><div class="hint">活跃 API Key ${data.keys.active} / ${data.keys.total} · 审计 ${data.audit.entries} 条</div></div>
+      </div>
+      <div class="split" style="margin-bottom:16px">
+        <div class="panel">
+          <h2>最近作业</h2>
+          ${rows ? `<table><thead><tr><th>作业</th><th>状态</th><th>Profile</th><th>耗时</th><th>提交时间</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">还没有作业，去「提交执行」试一下</div>`}
+        </div>
+        <div class="panel">
+          <h2>状态分布</h2>
+          <div class="bar-list">${bars}</div>
+          <div style="margin-top:16px" class="small muted">审计链最近哈希</div>
+          <div class="mono small" style="word-break:break-all;margin-top:4px">${esc(data.audit.last_hash || "—")}</div>
+        </div>
+      </div>`;
+  }
+
+  // ------------------------------------------------------------------ 作业列表
+  async function renderJobs(){
+    const cur = parseHash();
+    const filterStatus = cur.arg || "";
+    const q = filterStatus ? ("?status=" + encodeURIComponent(filterStatus) + "&limit=50") : "?limit=50";
+    const data = await api("/api/jobs" + q);
+    const opts = ["", "queued","running","succeeded","failed","timeout","policy_violation","memory_exceeded","output_exceeded","artifact_limit_exceeded","canceled","internal_error"];
+    const sel = opts.map(s => `<option value="${s}" ${s===filterStatus?"selected":""}>${s || "全部状态"}</option>`).join("");
+    const rows = data.items.map(r => `
+      <tr class="rowlink" onclick="location.hash='#/job/${encodeURIComponent(r.id)}'">
+        <td class="mono">${esc(shortId(r.id))}</td>
+        <td>${statusBadge(r.status)}</td>
+        <td class="mono small">${esc(r.profile)}@${r.profile_version}</td>
+        <td class="mono small">${fmtMs(r.duration_ms)}</td>
+        <td class="mono small">${fmtMs(r.queue_ms)}</td>
+        <td class="mono small">${r.attempts}/${r.max_attempts}</td>
+        <td class="small muted">${fmtTime(r.created_at)}</td>
+      </tr>`).join("");
+    app.innerHTML = `
+      <div class="section-head">
+        <h2>作业列表</h2>
+        <div class="toolbar">
+          <select id="statusFilter">${sel}</select>
+          <button class="btn ghost" id="refreshJobs">刷新</button>
+        </div>
+      </div>
+      <div class="panel">
+        ${rows ? `<table><thead><tr><th>作业 ID</th><th>状态</th><th>Profile</th><th>执行耗时</th><th>排队耗时</th><th>尝试</th><th>提交时间</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">没有符合条件的作业</div>`}
+        ${data.next_cursor ? `<div class="small muted" style="margin-top:10px">仅显示最近 50 条，可用 API 游标继续翻页</div>` : ""}
+      </div>`;
+    $("#statusFilter").onchange = (e) => {
+      const v = e.target.value;
+      location.hash = v ? ("#/jobs/" + encodeURIComponent(v)) : "#/jobs";
+    };
+    $("#refreshJobs").onclick = () => route();
+  }
+
+  // ------------------------------------------------------------------ 作业详情
+  async function renderJobDetail(id){
+    const job = await api("/api/jobs/" + encodeURIComponent(id));
+    state.currentJobId = id;
+    const terminal = !["queued","running"].includes(job.status);
+    const artifacts = job.artifacts.map(a => `
+      <div class="artifact">
+        <div><div class="mono small">${esc(a.name)}</div><div class="small muted">${fmtBytes(a.size)} · ${esc(a.content_type)} · sha256 ${esc(a.sha256.slice(0,12))}…</div></div>
+        <button class="btn ghost" data-dl="${esc(a.name)}">下载</button>
+      </div>`).join("");
+    const viol = job.violations.length ? `
+      <div class="panel" style="margin-top:16px">
+        <h2>策略违规记录</h2>
+        ${job.violations.map(v => `<div class="artifact"><div><span class="badge policy_violation">${esc(v.rule)}</span> <span class="mono small">${esc(v.event)}</span></div><div class="small muted mono">${esc(v.detail)}</div></div>`).join("")}
+      </div>` : "";
+    app.innerHTML = `
+      <div class="section-head">
+        <h2 style="display:flex;align-items:center;gap:10px">作业 <span class="mono">${esc(job.id)}</span> ${statusBadge(job.status)}</h2>
+        <div class="toolbar">
+          ${terminal ? "" : `<button class="btn danger" id="cancelBtn">取消作业</button>`}
+          <a class="btn ghost" href="#/jobs">返回列表</a>
+        </div>
+      </div>
+      <div class="timeline">
+        <div class="step done">提交 ${fmtTime(job.created_at)}</div>
+        <div class="step ${job.started_at ? "done" : ""}">开始 ${fmtTime(job.started_at)}</div>
+        <div class="step ${job.finished_at ? "done" : ""}">结束 ${fmtTime(job.finished_at)}</div>
+        <div class="step ${terminal ? "done" : ""}">判定 ${esc(job.verdict_reason || "—")}</div>
+      </div>
+      <div class="grid cols-2" style="margin-bottom:16px">
+        <div class="panel">
+          <h2>执行结果</h2>
+          <dl class="kv">
+            <dt>判定原因</dt><dd class="mono">${esc(job.verdict_reason || "—")}</dd>
+            <dt>退出码</dt><dd class="mono">${job.exit_code === null || job.exit_code === undefined ? "—" : job.exit_code}</dd>
+            <dt>执行耗时</dt><dd class="mono">${fmtMs(job.duration_ms)}</dd>
+            <dt>排队耗时</dt><dd class="mono">${fmtMs(job.queue_ms)}</dd>
+            <dt>峰值内存</dt><dd class="mono">${fmtBytes(job.peak_memory_bytes)}</dd>
+            <dt>尝试次数</dt><dd class="mono">${job.attempts} / ${job.max_attempts}</dd>
+            <dt>Profile</dt><dd class="mono">${esc(job.profile.name)}@${job.profile.version}</dd>
+            <dt>生效上限</dt><dd class="mono small">timeout ${job.limits.timeout_ms}ms · mem ${job.limits.memory_mb}MB · out ${job.limits.max_output_bytes}B</dd>
+          </dl>
+        </div>
+        <div class="panel">
+          <h2>提交内容</h2>
+          <dl class="kv">
+            <dt>输入文件</dt><dd>${job.files.length ? job.files.map(f => `<span class="pill">${esc(f.name)} · ${fmtBytes(f.bytes)}</span>`).join(" ") : `<span class="muted">无</span>`}</dd>
+            <dt>命令行参数</dt><dd class="mono small">${job.args.length ? esc(job.args.join(" ")) : "—"}</dd>
+            <dt>标准输入</dt><dd class="mono small">${job.stdin ? esc(job.stdin.slice(0,120)) : "—"}</dd>
+            <dt>幂等键</dt><dd class="mono small">${job.idempotency_key ? esc(job.idempotency_key) : "—"}</dd>
+            <dt>修订号</dt><dd class="mono">r${job.revision}</dd>
+          </dl>
+        </div>
+      </div>
+      <div class="panel" style="margin-bottom:16px">
+        <h2>提交代码</h2>
+        <pre class="code">${esc(job.code)}</pre>
+      </div>
+      <div class="grid cols-2">
+        <div class="panel">
+          <h2>标准输出 ${job.stdout_truncated ? `<span class="badge timeout">已截断</span>` : ""}</h2>
+          <pre>${job.stdout ? esc(job.stdout) : "（无输出）"}</pre>
+        </div>
+        <div class="panel">
+          <h2>标准错误 ${job.stderr_truncated ? `<span class="badge timeout">已截断</span>` : ""}</h2>
+          <pre class="err">${job.stderr ? esc(job.stderr) : "（无错误输出）"}</pre>
+        </div>
+      </div>
+      <div class="panel" style="margin-top:16px">
+        <h2>产物（${job.artifacts.length}）</h2>
+        ${artifacts || `<div class="muted small">本次执行没有产出 out/ 下的文件</div>`}
+      </div>
+      ${viol}
+      ${terminal ? "" : `<div class="small muted" style="margin-top:14px">作业尚未结束，页面每 800ms 自动刷新…</div>`}`;
+
+    if(!terminal){
+      state.pollTimer = setInterval(async () => {
+        if(state.currentJobId !== id) return;
+        try {
+          const latest = await api("/api/jobs/" + encodeURIComponent(id));
+          if(["queued","running"].includes(latest.status)){
+            await renderJobDetail(id);
+          } else {
+            await renderJobDetail(id);
+          }
+        } catch(e) { /* 忽略轮询瞬时错误 */ }
+      }, 800);
+    }
+    const cancelBtn = $("#cancelBtn");
+    if(cancelBtn) cancelBtn.onclick = async () => {
+      try { await api("/api/jobs/" + encodeURIComponent(id) + "/cancel", { method: "POST" }); toast("已提交取消请求"); await renderJobDetail(id); }
+      catch(e){ toast("取消失败：" + e.message); }
+    };
+    $$("[data-dl]").forEach(btn => btn.onclick = () => downloadArtifact(id, btn.dataset.dl));
+  }
+
+  async function downloadArtifact(jobId, name){
+    try {
+      const resp = await fetch("/api/jobs/" + encodeURIComponent(jobId) + "/artifacts/" + name.split("/").map(encodeURIComponent).join("/"), {
+        headers: { "Authorization": "Bearer " + state.token }
+      });
+      if(!resp.ok) throw new Error("下载失败 " + resp.status);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = name.split("/").pop();
+      document.body.appendChild(a); a.click(); a.remove();
+      URL.revokeObjectURL(url);
+    } catch(e){ toast(e.message); }
+  }
+
+  // ------------------------------------------------------------------ 提交
+  async function renderSubmit(){
+    const profiles = (await api("/api/profiles")).items;
+    state.profiles = profiles;
+    const defaultProfile = profiles.find(p => p.name === "strict") || profiles[0];
+    const opts = profiles.map(p => `<option value="${esc(p.name)}@${p.version}">${esc(p.name)}@${p.version}（超时 ${p.spec.max_timeout_ms}ms / 内存 ${p.spec.max_memory_mb}MB）</option>`).join("");
+    const sample = `import csv, json\n\n# 读取 inputs/ 下的输入文件，写到 out/ 作为产物\nprint("hello from sandbox")\n`;
+    app.innerHTML = `
+      <div class="section-head"><h2>提交执行</h2><span class="small muted">静态策略检查 → 配额/队列准入 → 租约执行 → 判定与产物收集</span></div>
+      ${profiles.length ? "" : `<div class="empty" style="margin-bottom:14px">还没有 Profile，请先用管理员 Key 调用 <span class="pill">POST /api/profiles</span> 或执行 <span class="pill">assay seed</span></div>`}
+      <div class="panel">
+        <div class="form-row" style="margin-bottom:12px">
+          <div class="field"><label for="fProfile">Profile</label><select id="fProfile">${opts}</select></div>
+          <div class="field"><label for="fTimeout">超时覆盖（ms，可空）</label><input id="fTimeout" type="number" min="1" placeholder="使用 Profile 默认值"></div>
+          <div class="field"><label for="fMemory">内存覆盖（MB，可空）</label><input id="fMemory" type="number" min="1" placeholder="使用 Profile 默认值"></div>
+        </div>
+        <div class="field" style="margin-bottom:12px">
+          <label for="fCode">Python 代码（仅标准库；读写限制在工作目录，只能写 out/ 与 tmp/）</label>
+          <textarea id="fCode" rows="12" spellcheck="false">${esc(sample)}</textarea>
+        </div>
+        <div class="form-row" style="margin-bottom:12px">
+          <div class="field"><label for="fStdin">标准输入 stdin</label><input id="fStdin" type="text" placeholder="可留空"></div>
+          <div class="field"><label for="fArgs">参数 args（空格分隔）</label><input id="fArgs" type="text" placeholder="--mode fast"></div>
+          <div class="field"><label for="fIdem">Idempotency-Key（可空）</label><input id="fIdem" type="text" placeholder="重试同一请求时复用"></div>
+        </div>
+        <div class="toolbar">
+          <button class="btn" id="submitBtn">提交作业</button>
+          <span class="small muted">默认使用当前 Profile 的默认上限；覆盖值会被钳制到 Profile 上限内。</span>
+        </div>
+      </div>
+      <div id="submitResult" style="margin-top:16px"></div>`;
+
+    $("#submitBtn").onclick = async () => {
+      const body = { profile: $("#fProfile").value, code: $("#fCode").value };
+      const stdin = $("#fStdin").value; if(stdin) body.stdin = stdin;
+      const args = $("#fArgs").value.trim(); if(args) body.args = args.split(/\s+/);
+      const t = $("#fTimeout").value; if(t) body.timeout_ms = Number(t);
+      const m = $("#fMemory").value; if(m) body.memory_mb = Number(m);
+      const idem = $("#fIdem").value.trim();
+      const headers = {};
+      if(idem) headers["Idempotency-Key"] = idem;
+      const box = $("#submitResult");
+      try {
+        const job = await api("/api/jobs", { method: "POST", body: JSON.stringify(body), headers });
+        box.innerHTML = `<div class="panel"><h2>已受理 <span class="mono small">${esc(job.id)}</span> ${statusBadge(job.status)}</h2><div class="small muted">正在等待判定结果…</div><div id="submitLive" style="margin-top:12px"></div></div>`;
+        pollSubmit(job.id);
+      } catch(err){
+        const p = err.payload || {};
+        box.innerHTML = `<div class="panel"><h2>提交被拒绝：${esc(err.message)}</h2><div class="small muted">错误码 <span class="pill">${esc(p.code || err.code || "")}</span></div>${p.findings ? `<table style="margin-top:10px"><thead><tr><th>规则</th><th>位置</th><th>说明</th></tr></thead><tbody>${p.findings.map(f => `<tr><td><span class="badge policy_violation">${esc(f.rule)}</span></td><td class="mono small">L${f.line}:${f.column}</td><td>${esc(f.message)}</td></tr>`).join("")}</tbody></table>` : `<pre class="err" style="margin-top:10px">${esc(JSON.stringify(p, null, 2))}</pre>`}</div>`;
+      }
+    };
+  }
+
+  async function pollSubmit(id){
+    const box = $("#submitLive");
+    if(!box) return;
+    try {
+      const job = await api("/api/jobs/" + encodeURIComponent(id));
+      if(["queued","running"].includes(job.status)){
+        box.innerHTML = `<div class="small muted">状态 ${statusBadge(job.status)} · 每 700ms 轮询…</div>`;
+        setTimeout(() => pollSubmit(id), 700);
+        return;
+      }
+      box.innerHTML = `
+        <div class="toolbar" style="margin-bottom:10px">${statusBadge(job.status)} <span class="mono small">${esc(job.verdict_reason || "")}</span> <a href="#/job/${encodeURIComponent(job.id)}">查看详情 →</a></div>
+        <div class="grid cols-2">
+          <div><h3>stdout</h3><pre>${job.stdout ? esc(job.stdout) : "（无输出）"}</pre></div>
+          <div><h3>stderr</h3><pre class="err">${job.stderr ? esc(job.stderr) : "（无错误输出）"}</pre></div>
+        </div>
+        ${job.artifacts.length ? `<h3 style="margin-top:14px">产物</h3>${job.artifacts.map(a => `<div class="artifact"><div class="mono small">${esc(a.name)} · ${fmtBytes(a.size)}</div><button class="btn ghost" data-dl="${esc(a.name)}">下载</button></div>`).join("")}` : ""}`;
+      $$("[data-dl]", box).forEach(btn => btn.onclick = () => downloadArtifact(id, btn.dataset.dl));
+    } catch(e){ box.innerHTML = `<div class="small muted">查询失败：${esc(e.message)}</div>`; }
+  }
+
+  // ------------------------------------------------------------------ Profiles
+  async function renderProfiles(){
+    const data = await api("/api/profiles");
+    const cards = data.items.map(p => `
+      <div class="panel">
+        <div class="section-head" style="margin-bottom:8px">
+          <h2 style="margin:0">${esc(p.name)} <span class="pill">v${p.version}</span> ${p.versions_count > 1 ? `<span class="small muted">共 ${p.versions_count} 个不可变版本</span>` : ""}</h2>
+          <span class="small muted mono">${esc(p.spec_sha256.slice(0,16))}…</span>
+        </div>
+        <p class="muted small" style="margin:0 0 10px">${esc(p.description || "（无描述）")}</p>
+        <div class="chips" style="margin-bottom:10px">
+          <span class="chip">超时 ${p.spec.default_timeout_ms}–${p.spec.max_timeout_ms} ms</span>
+          <span class="chip">内存 ${p.spec.default_memory_mb}–${p.spec.max_memory_mb} MB</span>
+          <span class="chip">输出上限 ${fmtBytes(p.spec.max_output_bytes)}</span>
+          <span class="chip">产物 ≤${p.spec.max_artifacts} 个 / 单个 ≤${fmtBytes(p.spec.max_artifact_bytes)}</span>
+          <span class="chip">重试 ${p.spec.max_attempts}</span>
+          <span class="chip">网络 禁用</span>
+        </div>
+        ${p.spec.extra_blocked_modules.length ? `<div class="small muted">额外阻断模块：${p.spec.extra_blocked_modules.map(m => `<span class="pill">${esc(m)}</span>`).join(" ")}</div>` : ""}
+      </div>`).join("");
+    app.innerHTML = `
+      <div class="section-head"><h2>Profile 策略版本</h2><span class="small muted">版本只追加不可变 · 作业钉住受理时的版本与上限 · 同内容发布返回 409</span></div>
+      <div class="grid">${cards || `<div class="empty">还没有 Profile</div>`}</div>`;
+  }
+
+  // ------------------------------------------------------------------ 审计
+  async function renderAudit(){
+    const data = await api("/api/audit?limit=100");
+    let verifyHtml = "";
+    try {
+      const v = await api("/api/audit/verify");
+      verifyHtml = v.ok
+        ? `<span class="badge succeeded">链完整</span> <span class="small muted">已校验 ${v.checked} 条记录</span>`
+        : `<span class="badge failed">断链 @ #${v.broken_at}</span> <span class="small muted">${esc(v.reason)}</span>`;
+    } catch(e){ verifyHtml = `<span class="badge canceled">无权限校验</span>`; }
+    const rows = data.items.map(e => `
+      <tr>
+        <td class="mono small">#${e.id}</td>
+        <td class="small muted">${fmtTime(e.ts)}</td>
+        <td class="mono small">${esc(e.actor)}</td>
+        <td><span class="pill">${esc(e.action)}</span></td>
+        <td class="mono small">${esc(e.target)}</td>
+        <td class="mono small" style="word-break:break-all;max-width:340px">${esc(JSON.stringify(e.detail))}</td>
+        <td class="mono small muted">${esc(String(e.hash).slice(0,10))}…</td>
+      </tr>`).join("");
+    app.innerHTML = `
+      <div class="section-head"><h2>审计哈希链</h2><div>${verifyHtml}</div></div>
+      <div class="panel">
+        <p class="small muted" style="margin:0 0 10px">每条记录哈希覆盖 <span class="pill">prev_hash | ts | actor | action | target | detail_json</span>，按 id 倒序展示最近 100 条。</p>
+        <table><thead><tr><th>ID</th><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>详情</th><th>哈希</th></tr></thead><tbody>${rows}</tbody></table>
+      </div>`;
+  }
+
+  // ------------------------------------------------------------------ 启动
+  async function boot(){
+    const params = new URLSearchParams(location.search);
+    const urlToken = params.get("token");
+    const saved = sessionStorage.getItem("assay_token");
+    setToken(urlToken || saved || "");
+    if(urlToken){
+      // 截图/分享链接里不带持久化明文
+      try { history.replaceState(null, "", location.pathname + location.hash); } catch(e) {}
+    }
+    const go = async () => {
+      await route();
+    };
+    window.addEventListener("hashchange", () => {
+      try { window.scrollTo(0, 0); } catch(e) {}
+      go();
+    });
+    $("#connectBtn").onclick = async () => {
+      setToken(tokenInput.value);
+      if(!state.token){ toast("请输入 API Key"); return; }
+      try {
+        const me = await api("/api/whoami");
+        toast("已连接：" + me.name + "（" + me.scopes.join(", ") + "）");
+      } catch(e){
+        setConn("err");
+        toast("连接失败：" + e.message);
+        return;
+      }
+      go();
+    };
+    tokenInput.addEventListener("keydown", (e) => { if(e.key === "Enter") $("#connectBtn").click(); });
+    if(state.token){
+      try { await api("/api/whoami"); setConn("on"); }
+      catch(e){ setConn("err"); }
+    }
+    go();
+  }
+  boot();
+})();
+</script>
+</body>
+</html>

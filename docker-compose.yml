@@ -1,0 +1,19 @@
+services:
+  assay:
+    build: .
+    image: assay:1.0.0
+    ports:
+      - "8080:8080"
+    environment:
+      ASSAY_DB: /data/assay.db
+      ASSAY_DATA: /data
+      ASSAY_WORKERS: ${ASSAY_WORKERS:-2}
+      ASSAY_LEASE_TTL: ${ASSAY_LEASE_TTL:-30}
+      ASSAY_RATE_CAPACITY: ${ASSAY_RATE_CAPACITY:-600}
+      ASSAY_RATE_REFILL: ${ASSAY_RATE_REFILL:-300}
+    volumes:
+      - assay-data:/data
+    restart: unless-stopped
+
+volumes:
+  assay-data: {}
